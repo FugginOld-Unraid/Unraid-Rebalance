@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unraid-Rebalance: Move the engine to Go</title>
+<style>
+:root{--bg:#f7f8f7;--card:#fff;--ink:#1d2421;--mute:#5c6863;--line:#dbe1de;--acc:#0b6b5d;--code:#eef2f0}
+@media(prefers-color-scheme:dark){:root{--bg:#141917;--card:#1b221f;--ink:#e6ebe8;--mute:#9aa8a2;--line:#2f3935;--acc:#5cc7b2;--code:#232c28}}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1160px;margin:0 auto;padding:40px 24px 80px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:0 48px}
+header{grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:28px;margin-bottom:32px}
+header .repo{color:var(--acc);font-weight:600}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.15;margin:4px 0 14px;letter-spacing:-.02em;text-wrap:balance}
+.meta p{margin:4px 0;color:var(--mute);max-width:75ch}.meta strong{color:var(--ink)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:24px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.tile b{display:block;font-size:24px;line-height:1.25;font-variant-numeric:tabular-nums}.tile span{color:var(--mute);font-size:14px}
+nav{position:sticky;top:20px;align-self:start;font-size:14px;max-height:calc(100vh - 40px);overflow:auto}
+nav a{display:block;color:var(--mute);text-decoration:none;padding:5px 0;line-height:1.35}nav a:hover,nav a:focus-visible{color:var(--acc)}
+h2{font-size:24px;line-height:1.25;margin:44px 0 12px;letter-spacing:-.01em}main>h2:first-child{margin-top:0}h3{margin:28px 0 8px}
+main p,main li{max-width:75ch}li{margin:5px 0}a{color:var(--acc)}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--card);margin:16px 0}
+table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.5}th,td{text-align:left;vertical-align:top;padding:10px 14px;border-bottom:1px solid var(--line);min-width:90px}
+tr:last-child td{border-bottom:0}th{color:var(--mute);font-weight:600}
+code{font:.88em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{background:var(--code);border-radius:8px;padding:14px 16px;overflow:auto;line-height:1.5}pre code{background:none;padding:0;overflow-wrap:normal}
+@media(max-width:820px){.wrap{display:block;padding:24px 16px 56px}nav{display:none}.tiles{grid-template-columns:1fr 1fr}}
+@media print{:root{--bg:#fff;--card:#fff;--ink:#000;--mute:#444;--line:#bbb;--code:#f3f3f3;--acc:#0b6b5d}nav{display:none}.wrap{display:block;padding:0}tr,pre,.tile{break-inside:avoid}h2{break-after:avoid}.tw{overflow:visible}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><div class="repo">Unraid-Rebalance</div><h1>Move the engine to Go</h1><div class="meta"><p><strong>Status:</strong> planned, not started. Written 2026-12-23 against <code>main</code> at <code>0834187</code>.</p>
+<p><strong>Scope:</strong> replace <code>scripts/rebalance.sh</code> with a Go binary. The pages, PHP endpoints, <code>rebalance-ctl</code>, settings and rsync stay.</p></div><div class="tiles"><div class="tile"><b>775</b><span>lines of Bash to replace</span></div><div class="tile"><b>211</b><span>checks passing today</span></div><div class="tile"><b>Lowest</b><span>priority of the three</span></div><div class="tile"><b>6</b><span>phases, with timing first</span></div></div></header>
+<nav aria-label="Sections"><a href="#summary">Summary</a><a href="#why-go-helps">Why Go helps</a><a href="#what-stays">What stays</a><a href="#contract-what-the-go-engine-must-match">Contract: what the Go engine must match</a><a href="#traps-found-in-the-current-engine">Traps found in the current engine</a><a href="#target-layout">Target layout</a><a href="#what-to-take-from-unraid-pqcheck">What to take from Unraid-pqcheck</a><a href="#phases">Phases</a><a href="#new-tests-to-add">New tests to add</a><a href="#order-with-the-pending-rename">Order with the pending rename</a><a href="#before-starting">Before starting</a></nav>
+<main>
+<h2 id="summary">Summary</h2>
+<p>The Bash engine works and is well tested: 775 lines, with all 211 checks in <code>engine_test.sh</code> passing on 2026-12-23. The case for Go is planning speed and easier upkeep, not a bug.</p>
+<ul>
+<li><strong>Priority:</strong> lowest of the three planned ports. This tool moves people's data, so a rewrite needs a clear payoff.</li>
+<li><strong>Gate:</strong> Phase 0 times a dry run on Golem. If planning time isn't a real annoyance, stop there.</li>
+<li><strong>Method:</strong> keep every file format and command, so the existing tests can run against both engines.</li>
+</ul>
+<h2 id="why-go-helps">Why Go helps</h2>
+<p><strong>Fewer trips over the disk.</strong> With default settings, each candidate folder is walked by <code>find</code> up to 11 times while planning: once for each of the 9 skip patterns, once for hardlinks and once for mount points. Right before a move it adds two more walks, for recent changes and open files, plus a scan of every open file on the server. Go can collect all of it in one walk.</p>
+<p><strong>Easier to change safely.</strong> Planning rules live in associative arrays and tab-separated temp files. Go gives them types and direct unit tests.</p>
+<p><strong>What Go won't speed up:</strong> the copying. rsync and the disks set that pace.</p>
+<h2 id="what-stays">What stays</h2>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>rsync does every move</td>
+<td>It handles hardlinks, ACLs, extended attributes and removing the source only after a copy. Don't rewrite that</td>
+</tr>
+<tr>
+<td><code>zfs</code>, <code>df</code>, <code>mdcmd</code> and <code>notify</code> commands</td>
+<td>They're the platform's own interfaces, and the tests replace <code>df</code> and <code>zfs</code> through <code>PATH</code></td>
+</tr>
+<tr>
+<td><code>rebalance-ctl</code></td>
+<td>Small and correct. One line changes: which engine it starts</td>
+</tr>
+<tr>
+<td>PHP endpoints and pages</td>
+<td>They only read files, and those don't change</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="contract-what-the-go-engine-must-match">Contract: what the Go engine must match</h2>
+<p><strong>Commands:</strong> <code>plan</code>, <code>run</code>, <code>move-plan ID</code>, <code>move-run ID</code>. Exit codes: 2 for bad usage, 1 for refused or failed, 143 for abort.</p>
+<p><strong>Files in <code>/var/local/rebalance</code>:</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>Format</th>
+<th>Read by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>status</code></td>
+<td><code>key=value</code>, replaced atomically, ends with <code>updated=</code></td>
+<td><code>status.php</code></td>
+</tr>
+<tr>
+<td><code>plan.tsv</code></td>
+<td>index, KiB, source, destination, path</td>
+<td><code>status.php</code></td>
+</tr>
+<tr>
+<td><code>history.tsv</code></td>
+<td>index, result, reason, KiB, source, destination, start, end, path</td>
+<td><code>status.php</code></td>
+</tr>
+<tr>
+<td><code>start.tsv</code></td>
+<td>disk, size, used</td>
+<td><code>status.php</code></td>
+</tr>
+<tr>
+<td><code>progress</code></td>
+<td>bytes, percent, rate, unit, time</td>
+<td><code>status.php</code></td>
+</tr>
+<tr>
+<td><code>control</code></td>
+<td><code>pause</code>, <code>resume</code> or <code>stop</code></td>
+<td>the engine</td>
+</tr>
+<tr>
+<td><code>selection.ID.tsv</code></td>
+<td><code>item</code> and <code>dest</code> lines</td>
+<td>the engine</td>
+</tr>
+<tr>
+<td><code>moves.sh</code></td>
+<td>review-only script that exits first</td>
+<td><code>script.php</code></td>
+</tr>
+<tr>
+<td><code>pid</code>, <code>lock</code></td>
+<td>process id; <code>flock</code> held for the engine's whole life</td>
+<td><code>rebalance-ctl</code>, <code>status.php</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Also unchanged:</strong> the log path and line format, the job history folder layout, newest 20 kept per mode, the settings file, and the <code>RB_*</code> test variables.</p>
+<p><strong>Safety behavior, each with an existing test to keep:</strong></p>
+<ul>
+<li>Never touches <code>/mnt/user</code>, cache or pools.</li>
+<li>Never overwrites a file on the destination.</li>
+<li>Repeats every safety check immediately before each move.</li>
+<li>Stops the whole run on the first failed move.</li>
+<li>Always restores the array write method, including after an abort.</li>
+<li>Never trusts the selection file. Any bad line stops the run.</li>
+<li>Never puts a new share on a ZFS disk as a plain folder.</li>
+</ul>
+<h2 id="traps-found-in-the-current-engine">Traps found in the current engine</h2>
+<ol>
+<li><strong>The lock must outlive a crash.</strong> Bash passes the lock to rsync, so if the engine is killed outright, the lock holds until rsync ends. Go closes files in child processes by default. Pass the lock through <code>ExtraFiles</code>, or a second run could start while the first rsync is still moving data.</li>
+<li><strong>Abort signals the whole process group.</strong> <code>rebalance-ctl</code> sends TERM to the engine and rsync together. Keep rsync in the engine's group, wait for it, restore the write method, then exit 143.</li>
+<li><strong>Tie order changes the plan.</strong> Candidates sort by size, then by the whole line in the system's locale. Pick a fixed byte order in Go and expect some equal-size items to swap places.</li>
+<li><strong>Two ways to count size.</strong> Rebalance counts a hardlinked file once per scan; Data Move counts it in every item. Both use allocated blocks, not file length. Keep the difference.</li>
+<li><strong>Skip patterns use <code>find -name</code> rules.</strong> Go's <code>filepath.Match</code> isn't identical, for example with <code>[!a]</code>. Test the default patterns and bracket forms.</li>
+<li><strong>Shown commands are shell-quoted</strong> with Bash's <code>%q</code>, keeping accented names readable. <code>status.php</code> and <code>moves.sh</code> show them, so compare against real Bash output.</li>
+<li><strong><code>status.php</code> finds rsync by its arguments.</strong> It searches for <code>remove-source-files --relative</code>, so argument order matters.</li>
+<li><strong>Unusual names.</strong> Names with a tab or newline are left out, and names that aren't valid UTF-8 must survive byte for byte.</li>
+<li><strong>Whole-number math.</strong> The engine works in KiB and parts per million. Keep integers, not <code>float64</code>.</li>
+</ol>
+<h2 id="target-layout">Target layout</h2>
+<p>Module path: <code>github.com/FugginOld-Unraid/Unraid-Rebalance</code>.</p>
+<pre><code>cmd/rebalance-engine/   commands, lock, signals, log
+internal/config/        settings and Unraid cfg files
+internal/disks/         df, zfs, share rules
+internal/scan/          one walk: size, patterns, links, mounts, age
+internal/plan/          rebalance planner and Data Move planner
+internal/mover/         checks, rsync, progress, cleanup
+internal/state/         status, plan, history, archive
+</code></pre>
+<p>Planners take plain data and return a plan, so they can be tested without a disk.</p>
+<h2 id="what-to-take-from-unraid-pqcheck">What to take from Unraid-pqcheck</h2>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>From pqcheck</th>
+<th>Use here?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cmd/</code> and <code>internal/</code> layout</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>unraid/build.sh</code>: static amd64 build into the package</td>
+<td>Yes, added to <code>build.sh</code></td>
+</tr>
+<tr>
+<td><code>release.sh verify</code> and <code>stamp</code>, with SHA-256 in the <code>.plg</code></td>
+<td>Yes. This package uses MD5 today</td>
+</tr>
+<tr>
+<td>CI with <code>gofmt</code>, <code>go vet</code>, <code>go test -race</code></td>
+<td>Yes, beside the current tests</td>
+</tr>
+<tr>
+<td>PHP runs the binary and streams its output</td>
+<td><strong>No.</strong> A rebalance runs for hours. Keep the detached engine and status files</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="phases">Phases</h2>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>Work</th>
+<th>Done when</th>
+<th>Size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>0. Measure</strong></td>
+<td>Time a dry run on Golem at depth 1 and 2, split into sizing and safety checks</td>
+<td>You have numbers, and decide go or no-go</td>
+<td>S</td>
+</tr>
+<tr>
+<td><strong>1. Test both engines</strong></td>
+<td>Make the engine a setting in <code>engine_test.sh</code> and the two ZFS tests; stop calling it through <code>bash</code></td>
+<td>All 211 checks still pass with Bash</td>
+<td>S</td>
+</tr>
+<tr>
+<td><strong>2. Dry run in Go</strong></td>
+<td><code>config</code>, <code>disks</code>, <code>scan</code>, <code>plan</code>, <code>state</code> for <code>plan</code> and <code>move-plan</code></td>
+<td>Planning checks pass; both engines give the same plan on Golem, apart from equal-size ties</td>
+<td>L</td>
+</tr>
+<tr>
+<td><strong>3. Moves in Go</strong></td>
+<td><code>mover</code>, pause, stop, abort, write method, history</td>
+<td>All 211 checks pass with Go, plus the ZFS tests in a throwaway VM</td>
+<td>L</td>
+</tr>
+<tr>
+<td><strong>4. Beta</strong></td>
+<td>Ship both engines, with Bash the default and Go opt-in</td>
+<td>Several real runs on Golem with clean history</td>
+<td>M</td>
+</tr>
+<tr>
+<td><strong>5. Switch</strong></td>
+<td>Go by default, Bash kept as a fallback for one release, then removed</td>
+<td>One release with no engine issues</td>
+<td>S</td>
+</tr>
+</tbody>
+</table></div>
+<p>Phase 2 can ship alone: dry runs only read, so a planning mistake there can't move data.</p>
+<h2 id="new-tests-to-add">New tests to add</h2>
+<ul>
+<li>Kill the engine outright during a move, and confirm a second run is refused until rsync ends.</li>
+<li>Abort during a move, and confirm the write method is restored.</li>
+<li>Compare quoting against Bash for names with spaces, quotes, accents and invalid UTF-8.</li>
+<li>Run the planner on random disks and items: no disk drops below its free-space floor, nothing lands on its own disk, and no item is planned twice.</li>
+</ul>
+<h2 id="order-with-the-pending-rename">Order with the pending rename</h2>
+<p>Renaming everything to match <code>Unraid-Rebalance</code> is already planned for the next release. Ship that <strong>first, by itself</strong>. The rename moves settings and history paths, and mixing it with a new engine would make any problem hard to trace. Paths in this document use today's names.</p>
+<h2 id="before-starting">Before starting</h2>
+<ol>
+<li>Do the Phase 0 numbers justify the port?</li>
+<li>Has the rename shipped?</li>
+<li>Is a package several megabytes larger acceptable? Unraid-pqcheck's helper alone is 6.4 MB before compression.</li>
+</ol>
+</main>
+</div>
+</body>
+</html>
