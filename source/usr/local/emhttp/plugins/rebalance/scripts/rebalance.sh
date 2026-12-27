@@ -340,13 +340,15 @@ snapshot_note() {  # the plan summary's note: the datasets with snapshots that p
 
 ############################## MOVE ##############################
 progress_reader() {  # rsync --info=progress2 emits CR-separated updates
-  local line last=-10
+  local line last=-10 unit
   while IFS= read -r -d $'\r' line; do
-    [[ $line =~ ^[[:space:]]*([0-9,]+)[[:space:]]+([0-9]+)%[[:space:]]+([0-9.]+)([kMGT]?B)/s ]] || continue
+    # "1,234,567  12%  2.50MB/s"; since rsync 3.5.2 "1,234,567B  12%  2.50MB/s" with units of 1000. Some locales swap . and ,
+    [[ $line =~ ^[[:space:]]*([0-9.,]+)(B?)[[:space:]]+([0-9]+)%[[:space:]]+([0-9.,]+)([kKMGTP]?B)/s ]] || continue
     (( SECONDS - last < 2 )) && continue
     last=$SECONDS
-    printf '%s %s %s %s %s\n' "${BASH_REMATCH[1]//,/}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" \
-      "${BASH_REMATCH[4]}" "$EPOCHSECONDS" > "$RUN/progress.tmp" && mv -f "$RUN/progress.tmp" "$RUN/progress"
+    unit=${BASH_REMATCH[5]}; [[ -n ${BASH_REMATCH[2]} && $unit == ?B ]] && unit=${unit%B}   # status.php: M = 1000-based, MB = 1024-based
+    printf '%s %s %s %s %s\n' "${BASH_REMATCH[1]//[.,]/}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]/,/.}" \
+      "$unit" "$EPOCHSECONDS" > "$RUN/progress.tmp" && mv -f "$RUN/progress.tmp" "$RUN/progress"
   done
 }
 rsync_argv() {  # src dst rel -> RSYNC_ARGV: the one definition of the move command; RSYNC_LINE: the same argv, shell-quoted

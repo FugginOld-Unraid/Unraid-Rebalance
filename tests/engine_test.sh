@@ -697,6 +697,15 @@ j=$(act action=dismiss)
 check "action.php passes dismiss to rebalance-ctl" '[[ $j == *"\"ok\":true"* && $(cat "$T/ctl.argv") == dismiss ]]'
 unset RB_CTL
 
+echo "== rsync progress formats"
+eval "$(sed -n '/^progress_reader() {/,/^}/p' "$ENGINE")"
+progress() { rm -f "$T/run/progress"; printf '%s\r' "$1" | RUN=$T/run progress_reader; cut -d' ' -f1-4 "$T/run/progress" 2>/dev/null; }
+check "progress: rsync up to 3.5.1"       '[[ $(progress "      1,234,567  12%    2.50MB/s    0:00:03  ") == "1234567 12 2.50 MB" ]]'
+check "progress: rsync 3.5.2"             '[[ $(progress "      1,234,567B  12%   2.50MB/s    0:00:03  ") == "1234567 12 2.50 M" ]]'
+check "progress: rsync 3.5.2, no rate yet" '[[ $(progress "         32,768B   0%      0B/s    0:00:00  ") == "32768 0 0 B" ]]'
+check "progress: a locale that swaps . and ," '[[ $(progress "      1.234.567B  12%   2,50MB/s    0:00:03  ") == "1234567 12 2.50 M" ]]'
+check "progress: other output is ignored" '[[ -z $(progress "sending incremental file list") ]]'
+
 echo "== pause / resume / stop"
 make_fixture extra
 mkdir -p "$T/slow"
