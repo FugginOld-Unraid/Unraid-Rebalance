@@ -265,6 +265,26 @@ echo 'EXCLUDE_SHARES="tv,movies,downloads"' >> "$T/rb.cfg"
 bash "$ENGINE" plan; rc=$?
 check "excluded-only dry run blames share exclusion" '[[ $rc == 0 && $(st plan_count) == 0 && $(st msg) == "Nothing can be moved - the over-full disk has no items in included shares" ]]'
 
+echo "== excluded folder names"
+xplan() { make_fixture; mkdir -p "$T/mnt/disk1/movies/Movie One (2020)/Sub/Extras [x]"; printf 'EXCLUDE_FOLDERS="%s"\n' "$1" >> "$T/rb.cfg"; bash "$ENGINE" plan; rc=$?; }
+for x in 'Movie One (2020)' 'Nope, Movie One* ,' 'Extras [x]' 'Extras ?x?'; do   # the item itself, a wildcard with stray spaces and commas, a folder inside it, literal brackets
+  xplan "$x"
+  check "EXCLUDE_FOLDERS '$x' leaves the item out" '[[ $rc == 0 ]] && ! grep -q "Movie One" "$T/run/plan.tsv" && grep -q "PLAN-SKIP.*Movie One (2020)  (excluded folder)" "$T/rb.log"'
+done
+for x in '' 'movie one (2020)' 'Movie One' 'movies' 'data.bin' 'Extras [xyz]'; do   # off, other case, part of a name, a share, a file, brackets are no wildcard
+  xplan "$x"
+  check "EXCLUDE_FOLDERS '$x' leaves nothing out" '[[ $rc == 0 && $(st plan_count) == 1 ]] && ! grep -q "  (excluded folder)" "$T/rb.log"'
+done
+make_fixture
+mkdir -p "$T/mnt/disk1/movies/Keep/Deep"; mv "$T/mnt/disk1/movies/Movie One (2020)" "$T/mnt/disk1/movies/Keep/Deep/"
+printf 'ITEM_DEPTH="3"\nEXCLUDE_FOLDERS="Keep"\n' >> "$T/rb.cfg"
+bash "$ENGINE" plan; rc=$?
+check "a folder above the item is honored" '[[ $rc == 0 && $(st plan_count) == 0 ]] && grep -q "PLAN-SKIP.*Movie One (2020)  (excluded folder)" "$T/rb.log"'
+make_fixture; echo 'EXCLUDE_FOLDERS="Movie One*"' >> "$T/rb.cfg"
+sel $'item\tdisk1\tmovies/Movie One (2020)' $'item\tdisk1\ttv/Show B' $'dest\tdisk3'
+engm move-plan; rc=$?
+check "Data Move ignores EXCLUDE_FOLDERS: what is ticked moves" '[[ $rc == 0 && $(st plan_count) == 2 && $(st plan_skipped) == 0 ]]'
+
 echo "== dry run with an over-full disk holding only empty folders and items that do not fit"
 make_fixture
 rm -rf "$T/mnt/disk1/movies" "$T/mnt/disk1/downloads"; mkdir -p "$T/mnt/disk1/tv/Empty Show (2019)"   # tv may not go to disk4, and both shows are too big for disk2 and disk3
@@ -678,6 +698,13 @@ mkdir -p "$T/ctl"
 printf '#!/bin/bash\necho "$*" >> "%s/ctl.argv"\necho "Started: $1"\n' "$T" > "$T/ctl/rebalance-ctl"; chmod +x "$T/ctl/rebalance-ctl"
 export RB_CTL=$T/ctl/rebalance-ctl
 act() { php -r '$_SERVER["REQUEST_METHOD"] = "POST"; foreach (array_slice($argv, 2) as $a) { [$k, $v] = explode("=", $a, 2); $_POST[$k] = $v; } include $argv[1];' -- "$ACTION" "$@"; }
+save() { RB_CFG_DIR=$T/savecfg act action=save TOLERANCE_PCT=1 ITEM_DEPTH=1 MIN_FREE_GB=50 MAX_MOVE_GB=0 SKIP_RECENT_MIN=15 MAX_PAUSE_HOURS=48 "$@"; }
+save 'EXCLUDE_FOLDERS= Extras , Bücher [alt],, *-tmp,' >/dev/null
+check "saving keeps folder names, tidied" 'grep -qxF "EXCLUDE_FOLDERS=\"Extras,Bücher [alt],*-tmp\"" "$T/savecfg/rebalance.cfg"'
+for bad in 'tv/Extras' 'a"b' 'a\b' $'a\nb'; do
+  b=${bad//$'\n'/<newline>}
+  check "saving refuses the folder name $b" 'save "EXCLUDE_FOLDERS=$bad" | grep -q "\"ok\":false"'
+done
 j=$(act action=move-plan 'items=[{"disk":"disk1","rel":"movies"},{"disk":"disk1","rel":"movies/Movie One (2020)"}]' 'dests=["disk3"]')
 check "action.php refuses an item inside another item" '[[ $j == *"\"ok\":false"* && $j == *inside* && ! -e $T/ctl.argv ]]'
 j=$(act action=move-plan 'items=[{"disk":"disk1","rel":"movies"}]' 'dests=[]')
