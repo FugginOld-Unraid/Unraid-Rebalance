@@ -4,8 +4,8 @@
 <!ENTITY author    "FugginOld">
 <!ENTITY owner     "FugginOld-Unraid">
 <!ENTITY repo      "Unraid-Rebalance">
-<!ENTITY version   "2026.12.08">
-<!ENTITY md5       "ae92d81ca3ef6cad72eced1a4962582b">
+<!ENTITY version   "2026.12.28">
+<!ENTITY md5       "724e9129aa37c36ee230c2e6a0e8c8d8">
 <!ENTITY launch    "Settings/Rebalance">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/&owner;/&repo;/main/&name;.plg">
 <!ENTITY pkg       "&name;-&version;-x86_64-1">
