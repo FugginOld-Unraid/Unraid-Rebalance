@@ -732,6 +732,12 @@ check "progress: rsync 3.5.2"             '[[ $(progress "      1,234,567B  12% 
 check "progress: rsync 3.5.2, no rate yet" '[[ $(progress "         32,768B   0%      0B/s    0:00:00  ") == "32768 0 0 B" ]]'
 check "progress: a locale that swaps . and ," '[[ $(progress "      1.234.567B  12%   2,50MB/s    0:00:03  ") == "1234567 12 2.50 M" ]]'
 check "progress: other output is ignored" '[[ -z $(progress "sending incremental file list") ]]'
+mkdir -p "$T/units"; printf 'state=running\ncur_idx=1\n' > "$T/units/status"; echo $$ > "$T/units/pid"
+printf '1\t100\tdisk1\tdisk2\ttv/Show\n' > "$T/units/plan.tsv"
+rate() { echo "1 1 $1 $2 0" > "$T/units/progress"; RB_RUN=$T/units php "$STATUS" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["current"]["rate"]))'; }
+for x in 'B 2' 'kB 2048' 'MB 2097152' 'GB 2147483648' 'TB 2199023255552' 'K 2000' 'M 2000000' 'G 2000000000' 'T 2000000000000' 'P 2000000000000000'; do
+  check "status.php: rate unit ${x% *}" '[[ $(rate 2 ${x% *}) == ${x#* } ]]'
+done
 
 echo "== pause / resume / stop"
 make_fixture extra
