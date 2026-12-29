@@ -71,6 +71,9 @@ if ($action === 'save') {
     if (!preg_match('/^[A-Za-z0-9 ._,-]*$/', $v)) reply(false, "$k may only contain letters, digits, spaces, . _ - and commas", 400);
     $out[$k] = trim($v, ',');
   }
+  $v = trim(preg_replace('/\s*,[\s,]*/', ',', trim($_POST['EXCLUDE_FOLDERS'] ?? '')), ',');   /* folder names, not paths; any letters, * and ? are wildcards */
+  if (preg_match('/["$`\\\\\/\x00-\x1f]/', $v)) reply(false, 'EXCLUDE_FOLDERS takes folder names, not paths: no slashes, quotes, $, backticks, backslashes or newlines', 400);
+  $out['EXCLUDE_FOLDERS'] = $v;
   $pat = trim($_POST['SKIP_PATTERNS'] ?? '');
   if (preg_match('/["$`\\\\\r\n]/', $pat)) reply(false, 'SKIP_PATTERNS may not contain quotes, $, backticks, backslashes or newlines', 400);
   $out['SKIP_PATTERNS'] = $pat;
