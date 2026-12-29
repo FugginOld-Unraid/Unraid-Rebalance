@@ -18,6 +18,17 @@
         icon="balance-scale" min="6.12.0" support="https://github.com/&owner;/&repo;/issues">
 
 <CHANGES>
+###2026.12.28###
+**Added**
+- An "Exclude folder names" setting: a rebalance leaves out any item that is,
+  contains or sits in a folder with one of those names (* and ? are
+  wildcards). The check is per disk, so a show spread over several disks can
+  still move from a disk that has no such folder. Data Move ignores it.
+
+**Fixed**
+- With rsync 3.5.2, the "Now moving" card stayed at 0 for the whole item. The
+  amount, bar, rate and time left update again.
+
 ###2026.12.08###
 **Fixed**
 - ZFS-formatted array disks now show their real size and usage. They used to
