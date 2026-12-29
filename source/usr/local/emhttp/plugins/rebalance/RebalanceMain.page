@@ -99,6 +99,7 @@ Markdown="false"
       <div class="field"><label for="f-EXCLUDE_SHARES">Exclude shares</label><input type="text" id="f-EXCLUDE_SHARES" name="EXCLUDE_SHARES"><span class="hint">Comma-separated.</span></div>
       <div class="field"><label for="f-INCLUDE_SHARES">Only these shares</label><input type="text" id="f-INCLUDE_SHARES" name="INCLUDE_SHARES"><span class="hint">Blank = all eligible shares.</span></div>
       <div class="field"><label for="f-EXCLUDE_DISKS">Exclude disks</label><input type="text" id="f-EXCLUDE_DISKS" name="EXCLUDE_DISKS"><span class="hint">E.g. disk5,disk6</span></div>
+      <div class="field wide"><label for="f-EXCLUDE_FOLDERS">Exclude folder names</label><input type="text" id="f-EXCLUDE_FOLDERS" name="EXCLUDE_FOLDERS"><span class="hint">Items in or containing any of these are skipped.</span></div>
       <div class="field wide"><label for="f-SKIP_PATTERNS">In-progress file patterns</label><input type="text" id="f-SKIP_PATTERNS" name="SKIP_PATTERNS"><span class="hint">Items containing any of these are skipped.</span></div>
       <div class="field">
         <label class="check"><input type="checkbox" name="TURBO_WRITE"> Reconstruct write during moves</label>

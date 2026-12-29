@@ -72,7 +72,8 @@ if (in_array($state, ['running', 'paused'], true) && $curIdx && isset($plan[$cur
   $pr = trim((string)@file_get_contents("$run/progress"));
   if ($pr !== '') {
     $p = array_pad(preg_split('/\s+/', $pr), 5, '0');
-    $mult = ['B' => 1, 'kB' => 1024, 'MB' => 1048576, 'GB' => 1073741824, 'TB' => 1099511627776][$p[3]] ?? 1;
+    $mult = ['B' => 1, 'kB' => 1024, 'MB' => 1048576, 'GB' => 1073741824, 'TB' => 1099511627776,
+             'K' => 1e3, 'M' => 1e6, 'G' => 1e9, 'T' => 1e12, 'P' => 1e15][$p[3]] ?? 1;
     $current['bytes'] = (int)$p[0];
     $current['pct']   = (int)$p[1];
     $current['rate']  = (float)$p[2] * $mult;

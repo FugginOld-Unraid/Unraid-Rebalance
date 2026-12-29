@@ -35,7 +35,7 @@ SEL_FILE=$RUN/selection.$SEL_ID.tsv   # only used when $SEL_ID is a valid id (ch
 
 ############################## CONFIG ##############################
 TOLERANCE_PCT=1; ITEM_DEPTH=1; MIN_FREE_GB=50; MAX_MOVE_GB=0
-EXCLUDE_SHARES="appdata,system,domains,isos"; INCLUDE_SHARES=""; EXCLUDE_DISKS=""
+EXCLUDE_SHARES="appdata,system,domains,isos"; INCLUDE_SHARES=""; EXCLUDE_DISKS=""; EXCLUDE_FOLDERS=""
 TURBO_WRITE=true; PAUSE_ON_PARITY=true; MAX_PAUSE_HOURS=48; NOTIFY=true
 SKIP_OPEN_FILES=true; SKIP_HARDLINKED=true; SKIP_RECENT_MIN=15
 SKIP_PATTERNS="*.part,*.!qB,*.partial~,*.tmp,*.unpack,*.filepart,*.crdownload,*.nzb,*.bts"
@@ -51,12 +51,26 @@ load_cfg() {  # whitelisted keys only; values are never evaluated
           [[ $v =~ ^[0-9]+$ ]] && printf -v "$k" '%s' "$v" ;;
         TURBO_WRITE|PAUSE_ON_PARITY|SKIP_OPEN_FILES|SKIP_HARDLINKED|NOTIFY)
           [[ $v == true || $v == false ]] && printf -v "$k" '%s' "$v" ;;
-        EXCLUDE_SHARES|INCLUDE_SHARES|EXCLUDE_DISKS|SKIP_PATTERNS)
+        EXCLUDE_SHARES|INCLUDE_SHARES|EXCLUDE_DISKS|EXCLUDE_FOLDERS|SKIP_PATTERNS)
           printf -v "$k" '%s' "$v" ;;
       esac
     done < "$f"
   done
   (( ITEM_DEPTH >= 1 )) || ITEM_DEPTH=1
+  folder_tests
+}
+XF_TESTS=()   # EXCLUDE_FOLDERS as find tests: -name A -o -name B ...
+folder_tests() {
+  local p; local -a pats
+  XF_TESTS=()
+  IFS=',' read -ra pats <<< "$EXCLUDE_FOLDERS"
+  for p in "${pats[@]}"; do
+    p=${p#"${p%%[![:space:]]*}"}; p=${p%"${p##*[![:space:]]}"}   # spaces around a name do not count
+    [[ -n $p ]] || continue
+    p=${p//'['/'[[]'}   # only * and ? are wildcards: a name such as "Movie [2020]" means itself
+    (( ${#XF_TESTS[@]} )) && XF_TESTS+=(-o)
+    XF_TESTS+=(-name "$p")
+  done
 }
 
 ############################## HELPERS ##############################
@@ -209,8 +223,17 @@ item_pattern() {
   for p in "${_pats[@]}"; do [[ -n $(find "$1" -name "$p" -print -quit 2>/dev/null) ]] && return 0; done
   return 1
 }
+item_excluded_folder() {  # the item is, holds or sits in a folder named in EXCLUDE_FOLDERS. The share itself is not checked: EXCLUDE_SHARES does that
+  (( ${#XF_TESTS[@]} )) || return 1
+  [[ -n $(find "$1" -type d \( "${XF_TESTS[@]}" \) -print -quit 2>/dev/null) ]] && return 0
+  local p=${1#"$MNT/"} base; local -a up=()
+  base=$MNT/${p%%/*}; p=${p#*/}   # the disk, then the path on it
+  while p=${p%/*}; [[ $p == */* ]]; do up+=("$base/$p"); done   # the folders between the share and the item
+  (( ${#up[@]} )) && [[ -n $(find "${up[@]}" -maxdepth 0 \( "${XF_TESTS[@]}" \) -print -quit 2>/dev/null) ]]
+}
 item_static_ok() {   # checks that are stable enough to apply while planning
   local -n _r1=$2
+  if ! $MOVE && item_excluded_folder "$1"; then _r1="excluded folder"; return 1; fi
   if item_pattern "$1"; then _r1="in-progress file"; return 1; fi
   if $SKIP_HARDLINKED && item_external_links "$1"; then _r1="external hardlink"; return 1; fi
   if item_crosses_mount "$1"; then _r1="ZFS dataset or mount point"; return 1; fi
@@ -340,13 +363,15 @@ snapshot_note() {  # the plan summary's note: the datasets with snapshots that p
 
 ############################## MOVE ##############################
 progress_reader() {  # rsync --info=progress2 emits CR-separated updates
-  local line last=-10
+  local line last=-10 unit
   while IFS= read -r -d $'\r' line; do
-    [[ $line =~ ^[[:space:]]*([0-9,]+)[[:space:]]+([0-9]+)%[[:space:]]+([0-9.]+)([kMGT]?B)/s ]] || continue
+    # "1,234,567  12%  2.50MB/s"; since rsync 3.5.2 "1,234,567B  12%  2.50MB/s" with units of 1000. Some locales swap . and ,
+    [[ $line =~ ^[[:space:]]*([0-9.,]+)(B?)[[:space:]]+([0-9]+)%[[:space:]]+([0-9.,]+)([kKMGTP]?B)/s ]] || continue
     (( SECONDS - last < 2 )) && continue
     last=$SECONDS
-    printf '%s %s %s %s %s\n' "${BASH_REMATCH[1]//,/}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" \
-      "${BASH_REMATCH[4]}" "$EPOCHSECONDS" > "$RUN/progress.tmp" && mv -f "$RUN/progress.tmp" "$RUN/progress"
+    unit=${BASH_REMATCH[5]}; [[ -n ${BASH_REMATCH[2]} && $unit == ?B ]] && unit=${unit%B}   # status.php: M = 1000-based, MB = 1024-based
+    printf '%s %s %s %s %s\n' "${BASH_REMATCH[1]//[.,]/}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]/,/.}" \
+      "$unit" "$EPOCHSECONDS" > "$RUN/progress.tmp" && mv -f "$RUN/progress.tmp" "$RUN/progress"
   done
 }
 rsync_argv() {  # src dst rel -> RSYNC_ARGV: the one definition of the move command; RSYNC_LINE: the same argv, shell-quoted
@@ -697,11 +722,11 @@ rm -f "$RUN"/cand.*
 st_set plan_count "$plan_count" plan_kib "$plan_kib" plan_skipped "$plan_skipped"
 report "PROJECTED AFTER"
 snapshot_note
-summary="$plan_count move(s), $(human "$plan_kib") planned; $plan_skipped item(s) left out (in-progress or hardlinked)$SNAP_NOTE"
+summary="$plan_count move(s), $(human "$plan_kib") planned; $plan_skipped item(s) left out (in-progress, hardlinked or excluded folder)$SNAP_NOTE"
 log "Plan: $summary"
 
 if (( plan_count == 0 )); then   # EXHAUSTED = a disk was over tolerance but had nothing eligible
-  if (( ${#EXHAUSTED[@]} && plan_skipped )); then msg="Nothing can be moved - $plan_skipped item(s) left out (in-progress or hardlinked), see log"
+  if (( ${#EXHAUSTED[@]} && plan_skipped )); then msg="Nothing can be moved - $plan_skipped item(s) left out (in-progress, hardlinked or excluded folder), see log"
   elif (( ${#EXHAUSTED[@]} && ${#NOCAND[@]} == ${#EXHAUSTED[@]} )); then msg="Nothing can be moved - the over-full disk has no items in included shares"
   elif (( ${#EXHAUSTED[@]} )); then msg="Nothing can be moved - no receiving disk or size limit fits the over-full disk's items"
   else msg="Nothing to move - array is already balanced"; fi

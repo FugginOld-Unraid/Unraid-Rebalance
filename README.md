@@ -33,7 +33,8 @@ Then open **Settings → User Utilities → Array Rebalance**. Start with **Dry 
 - Only `/mnt/diskN` → `/mnt/diskN`. Never `/mnt/user`, cache or pools.
 - Source files are deleted only after they've been copied. The run stops on the first failed move.
 - Parity is maintained on every write. Moves pause while a parity check/rebuild or the mover runs.
-- Skips items that have open files, were written in the last `SKIP_RECENT_MIN` minutes, contain in-progress download patterns, or have hardlinks pointing outside the item (e.g. torrent ↔ media links). Skipped items are retried on the next run.
+- Skips items that have open files, were written in the last `SKIP_RECENT_MIN` minutes, contain in-progress download patterns, are, contain or sit in a folder named in `EXCLUDE_FOLDERS`, or have hardlinks pointing outside the item (e.g. torrent ↔ media links). Skipped items are retried on the next run.
+- **Exclude folder names** (`EXCLUDE_FOLDERS`) is a comma-separated list of folder names, e.g. `Extras,*-incoming`. It applies to folders at any level below a share (use *Exclude shares* for shares). Upper and lower case matter; `*` and `?` are wildcards. An item that merely contains such a folder stays where it is as a whole, so a move never splits it. The check is per disk: if an item is already spread over several disks, its part on a disk without such a folder can still move. Data Move ignores this setting; its other checks still apply.
 - Reconstruct write ("turbo") is pushed to the md driver for the run and the original setting restored afterwards. It is always applied, because `var.ini` can report `1` while the driver still does read/modify/write.
 
 **Controls:** *Pause* and *Stop* take effect after the current move finishes. *Abort* stops immediately — the item in flight is left split across two disks (still readable through the user share).
